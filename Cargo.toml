@@ -4,6 +4,8 @@ version = "1.0.0"
 edition = "2024"
 authors = ["<Luo Jiejun> 6020100326ljj@163.com"]
 description = "Check errors for apt mirror"
+license-file = "LICENSE"
+repository = "https://github.com/windtail/apt-mirror-check-rs"
 
 [dependencies]
 clap = { version = "4.5.48", features = ["derive"] }
