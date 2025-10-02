@@ -27,34 +27,37 @@ pub enum ReleaseError {
 
 fn parse_release_line_stream(
     stream: impl Iterator<Item = io::Result<String>>,
-) -> Result<Vec<RelativeFileAttr>, ReleaseError>
-{
-    let re = Regex::new(r"\s+").unwrap();
+) -> Result<Vec<RelativeFileAttr>, ReleaseError> {
+    let algorithm_re = Regex::new(r"^(\w+):$").unwrap();
+    let split_re = Regex::new(r"\s+").unwrap();
 
     let mut files = HashMap::new();
     let mut current_section = None;
 
     for line_result in stream {
-        let line = line_result?;
-        let line = line.trim();
-
+        let origin_line = line_result?;
+        if !origin_line.starts_with(' ') {
+            current_section = if let Some(m) = algorithm_re.captures(&origin_line) {
+                match m.get(1).unwrap().as_str() {
+                    "MD5Sum" => Some(Section::Md5),
+                    "SHA256" => Some(Section::Sha256),
+                    "SHA512" => Some(Section::Sha512),
+                    _ => None, // ignore unsupported algorithm and the total section
+                }
+            } else {
+                None // ignore unused fields
+            };
+            
+            continue;
+        }
+        
+        let line = origin_line.trim();
         if line.is_empty() {
             continue;
         }
-
-        if line == "MD5Sum:" {
-            current_section = Some(Section::Md5);
-            continue;
-        } else if line == "SHA256:" {
-            current_section = Some(Section::Sha256);
-            continue;
-        } else if line == "SHA512:" {
-            current_section = Some(Section::Sha512);
-            continue;
-        }
-
+        
         if let Some(section) = current_section.as_ref() {
-            let mut parts = re.splitn(line, 3);
+            let mut parts = split_re.splitn(line, 3);
 
             let hash = parts
                 .next()
@@ -66,33 +69,30 @@ fn parse_release_line_stream(
                 .parse()
                 .map_err(|_| ReleaseError::Size(line.to_string()))?;
 
-            let path_str = parts
+            let path = parts
                 .next()
+                .map(|s| RelativePathBuf::from(s))
                 .ok_or_else(|| ReleaseError::Format(line.to_string()))?;
 
-            let path = RelativePathBuf::from(path_str);
-
-            files
+            let attr = files
                 .entry(path.clone())
                 .or_insert_with(|| RelativeFileAttr {
-                    path: path.clone(),
+                    path,
                     size: Some(size),
                     md5sum: None,
                     sha256sum: None,
                     sha512sum: None,
                 });
 
-            if let Some(entry) = files.get_mut(&path) {
-                match section {
-                    Section::Md5 => {
-                        entry.md5sum = Some(hash.to_string());
-                    }
-                    Section::Sha256 => {
-                        entry.sha256sum = Some(hash.to_string());
-                    }
-                    Section::Sha512 => {
-                        entry.sha512sum = Some(hash.to_string());
-                    }
+            match section {
+                Section::Md5 => {
+                    attr.md5sum = Some(hash.to_string());
+                }
+                Section::Sha256 => {
+                    attr.sha256sum = Some(hash.to_string());
+                }
+                Section::Sha512 => {
+                    attr.sha512sum = Some(hash.to_string());
                 }
             }
         }
@@ -102,18 +102,18 @@ fn parse_release_line_stream(
 }
 
 /// Parse Debian/Ubuntu release file (Release file)
-/// 
-/// This function reads and parses the Release file at the specified path, 
+///
+/// This function reads and parses the Release file at the specified path,
 /// extracting file attribute information contained within.
 /// Release files typically contain hash values and size information of files in the repository.
-/// 
+///
 /// # Parameters
 /// * `path` - Path parameter implementing AsRef<Path> trait, pointing to the Release file to parse
-/// 
+///
 /// # Return Value
 /// * `Ok(Vec<RelativeFileAttr>)` - Parsing successful, returns a vector containing file attributes
 /// * `Err(ReleaseError)` - Parsing failed, returns corresponding error information
-/// 
+///
 /// # Errors
 /// Returns ReleaseError when the file cannot be opened or the parsing format is incorrect
 pub fn parse_release_file<P>(path: P) -> Result<Vec<RelativeFileAttr>, ReleaseError>
@@ -125,7 +125,6 @@ where
 
     parse_release_line_stream(reader.lines())
 }
-
 
 enum SignedMessageParserState {
     ExpectStart,
@@ -159,36 +158,34 @@ impl<R: BufRead> Iterator for SignedMessageLines<R> {
 
         while let Some(line_res) = self.lines.next() {
             match line_res {
-                Ok(line) => {
-                    match self.state {
-                        SignedMessageParserState::ExpectStart => {
-                            if line.starts_with("-----BEGIN PGP SIGNED MESSAGE-----") {
-                                self.state = SignedMessageParserState::ExpectHash;
-                            }
-                        }
-                        SignedMessageParserState::ExpectHash => {
-                            if line.starts_with("Hash:") {
-                                self.state = SignedMessageParserState::ExpectBlank;
-                            }
-                        }
-                        SignedMessageParserState::ExpectBlank => {
-                            if line.trim().is_empty() {
-                                self.state = SignedMessageParserState::WaitEnd;
-                            }
-                        }
-                        SignedMessageParserState::WaitEnd => {
-                            return if line.starts_with("-----BEGIN PGP SIGNATURE-----") {
-                                self.state = SignedMessageParserState::Finished;
-                                None
-                            } else {
-                                Some(Ok(line))
-                            }
-                        }
-                        SignedMessageParserState::Finished => {
-                            panic!("unreachable");
+                Ok(line) => match self.state {
+                    SignedMessageParserState::ExpectStart => {
+                        if line.starts_with("-----BEGIN PGP SIGNED MESSAGE-----") {
+                            self.state = SignedMessageParserState::ExpectHash;
                         }
                     }
-                }
+                    SignedMessageParserState::ExpectHash => {
+                        if line.starts_with("Hash:") {
+                            self.state = SignedMessageParserState::ExpectBlank;
+                        }
+                    }
+                    SignedMessageParserState::ExpectBlank => {
+                        if line.trim().is_empty() {
+                            self.state = SignedMessageParserState::WaitEnd;
+                        }
+                    }
+                    SignedMessageParserState::WaitEnd => {
+                        return if line.starts_with("-----BEGIN PGP SIGNATURE-----") {
+                            self.state = SignedMessageParserState::Finished;
+                            None
+                        } else {
+                            Some(Ok(line))
+                        };
+                    }
+                    SignedMessageParserState::Finished => {
+                        panic!("unreachable");
+                    }
+                },
                 Err(e) => return Some(Err(e)),
             }
         }
@@ -198,19 +195,19 @@ impl<R: BufRead> Iterator for SignedMessageLines<R> {
 }
 
 /// Parse Debian/Ubuntu InRelease file
-/// 
-/// This function reads and parses the InRelease file at the specified path, 
+///
+/// This function reads and parses the InRelease file at the specified path,
 /// extracting file attribute information contained within.
-/// InRelease files are Release files with PGP signatures, this function skips 
+/// InRelease files are Release files with PGP signatures, this function skips
 /// the signature part and only parses the actual content.
-/// 
+///
 /// # Parameters
 /// * `path` - Path parameter implementing AsRef<Path> trait, pointing to the InRelease file to parse
-/// 
+///
 /// # Return Value
 /// * `Ok(Vec<RelativeFileAttr>)` - Parsing successful, returns a vector containing file attributes
 /// * `Err(ReleaseError)` - Parsing failed, returns corresponding error information
-/// 
+///
 /// # Errors
 /// Returns ReleaseError when the file cannot be opened or the parsing format is incorrect
 pub fn parse_inrelease_file<P>(path: P) -> Result<Vec<RelativeFileAttr>, ReleaseError>
@@ -226,8 +223,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::File;
     use std::io::Write;
+    use tempfile::NamedTempFile;
 
     #[test]
     fn test_parse_release_file() {
@@ -243,14 +240,11 @@ SHA256:
  c22d03bdd4c7619e1e39e73b4a7b9dfdf1cc1141ed9b10913fbcac58b3a943d0    98581 contrib/Contents-all.gz
 "#;
 
-        let test_path = "test_release.tmp";
-        let mut file = File::create(test_path).unwrap();
-        file.write_all(release_content.as_bytes()).unwrap();
-        file.sync_all().unwrap();
+        let mut test_file = NamedTempFile::new().unwrap();
+        test_file.write_all(release_content.as_bytes()).unwrap();
+        test_file.flush().unwrap();
 
-        let result = parse_release_file(test_path).unwrap();
-
-        std::fs::remove_file(test_path).unwrap();
+        let result = parse_release_file(test_file.path()).unwrap();
 
         assert_eq!(result.len(), 2);
 
@@ -340,14 +334,11 @@ hNmCeDqJgGNMgkwYcwjwqpgBAPvdB2qYLunIpWcGu6VEQFOkC3A9iHsp+WFAXkMP
 -----END PGP SIGNATURE-----
 "#;
 
-        let test_path = "test_inrelease.tmp";
-        let mut file = File::create(test_path).unwrap();
-        file.write_all(inrelease_content.as_bytes()).unwrap();
-        file.sync_all().unwrap();
+        let mut test_file = NamedTempFile::new().unwrap();
+        test_file.write_all(inrelease_content.as_bytes()).unwrap();
+        test_file.flush().unwrap();
 
-        let result = parse_inrelease_file(test_path).unwrap();
-
-        std::fs::remove_file(test_path).unwrap();
+        let result = parse_inrelease_file(test_file.path()).unwrap();
 
         assert_eq!(result.len(), 2);
 
@@ -407,14 +398,11 @@ SHA256:
  c22d03bdd4c7619e1e39e73b4a7b9dfdf1cc1141ed9b10913fbcac58b3a943d0    98581 contrib/Contents-all.gz
 "#;
 
-        let test_path = "test_inrelease_no_sig.tmp";
-        let mut file = File::create(test_path).unwrap();
-        file.write_all(inrelease_content.as_bytes()).unwrap();
-        file.sync_all().unwrap();
+        let mut test_file = NamedTempFile::new().unwrap();
+        test_file.write_all(inrelease_content.as_bytes()).unwrap();
+        test_file.flush().unwrap();
 
-        let result = parse_inrelease_file(test_path).unwrap();
-
-        std::fs::remove_file(test_path).unwrap();
+        let result = parse_inrelease_file(test_file.path()).unwrap();
 
         assert_eq!(result.len(), 2);
     }
@@ -423,14 +411,11 @@ SHA256:
     fn test_parse_inrelease_file_empty() {
         let inrelease_content = "";
 
-        let test_path = "test_inrelease_empty.tmp";
-        let mut file = File::create(test_path).unwrap();
-        file.write_all(inrelease_content.as_bytes()).unwrap();
-        file.sync_all().unwrap();
+        let mut test_file = NamedTempFile::new().unwrap();
+        test_file.write_all(inrelease_content.as_bytes()).unwrap();
+        test_file.flush().unwrap();
 
-        let result = parse_inrelease_file(test_path).unwrap();
-
-        std::fs::remove_file(test_path).unwrap();
+        let result = parse_inrelease_file(test_file.path()).unwrap();
 
         assert_eq!(result.len(), 0);
     }

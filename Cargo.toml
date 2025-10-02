@@ -8,6 +8,7 @@ description = "Check errors for apt mirror"
 [dependencies]
 clap = { version = "4.5.48", features = ["derive"] }
 derive_builder = "0.20.2"
+flate2 = "1.1.2"
 hex = "0.4.3"
 md5 = "0.8.0"
 rayon = "1.11.0"
@@ -15,10 +16,20 @@ regex = "1.11.3"
 relative-path = "2.0.1"
 sha2 = "0.10.9"
 thiserror = "2.0.16"
+tempfile = "3.16.0"
+xz2 = "0.1.7"
+walkdir = "2.5.0"
+log = { version = "0.4.28", features = ["kv", "kv_std"]}
+env_logger = { version = "0.11.8", features = ["kv"] }
+indicatif = "0.18.0"
 
 [[bin]]
 name = "apt-mirror-check"
-path = "src/main.rs"
+path = "src/bin/apt_mirror_check.rs"
+
+[[bin]]
+name = "apt-mirror-check-repo"
+path = "src/bin/apt_mirror_check_repo.rs"
 
 [profile.release]
 opt-level = 3

@@ -1,7 +1,7 @@
 
 ```text
 dists/
-  bookworm/              # 发行版代号 (如 stable=bookworm, testing=trixie, unstable=sid)
+  bookworm/              # distribution name (for example: stable=bookworm, testing=trixie, unstable=sid)
     main/
       binary-amd64/
         Packages
@@ -39,8 +39,8 @@ flatrepo/
 ├── bar_2.3_amd64.deb
 ├── baz_1.5_all.deb
 ├── Packages
-├── Packages.gz         ← 压缩版本（可选）
-├── Sources            ← 若有源码包
+├── Packages.gz
+├── Sources
 ├── Sources.gz
 ├── Release
 ├── InRelease
