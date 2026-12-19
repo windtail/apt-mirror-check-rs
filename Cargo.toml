@@ -1,6 +1,6 @@
 [package]
 name = "apt-mirror-check"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 authors = ["<Luo Jiejun> 6020100326ljj@163.com"]
 description = "Check errors for apt mirror"
