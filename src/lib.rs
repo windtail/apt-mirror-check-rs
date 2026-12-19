@@ -24,16 +24,43 @@ pub fn check_repository(repository_dir: &Path, delete: bool) -> bool {
     let pool_dir = repository_dir.join("pool");
     if dists_dir.is_dir() && pool_dir.is_dir() {
         // normal repo
-        if let Ok(reader) = dists_dir.read_dir() {
-            for entry in reader {
-                if let Ok(entry) = entry
-                    && let Ok(file_type) = entry.file_type()
-                    && file_type.is_dir()
-                    && !file_type.is_symlink()
-                {
-                    check_distribution(repository_dir, &entry.path(), &bad_action);
+        let mut checked = 0usize;
+        match dists_dir.read_dir() {
+            Ok(reader) => {
+                for entry in reader {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(err) => {
+                            log::error!(dists_dir:?, err:err; "failed to read dists entry");
+                            bad_action.on_error();
+                            continue;
+                        }
+                    };
+                    let file_type = match entry.file_type() {
+                        Ok(file_type) => file_type,
+                        Err(err) => {
+                            log::error!(path:?=entry.path(), err:err; "failed to read dists entry type");
+                            bad_action.on_error();
+                            continue;
+                        }
+                    };
+                    if file_type.is_dir() && !file_type.is_symlink() {
+                        checked += 1;
+                        check_distribution(repository_dir, &entry.path(), &bad_action);
+                    } else if file_type.is_symlink() && entry.path().is_dir() {
+                        log::error!(path:?=entry.path(); "symlinked distribution directories are not supported");
+                        bad_action.on_error();
+                    }
                 }
             }
+            Err(err) => {
+                log::error!(dists_dir:?, err:err; "failed to read dists directory");
+                bad_action.on_error();
+            }
+        }
+        if checked == 0 {
+            log::error!(dists_dir:?; "no distribution directories found");
+            bad_action.on_error();
         }
     } else {
         // flat repo, layout files like a distribution
@@ -51,14 +78,29 @@ fn check_site(site_dir: &Path, delete: bool) -> bool {
     //
     // NOTE: flat repository is not supported, please use check_repository directly
 
-    WalkDir::new(site_dir)
-        .into_iter()
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.file_type().is_dir() && entry.file_name().to_str() == Some("dists"))
-        .filter_map(|entry| entry.path().parent().map(|p| p.to_path_buf()))
-        .fold(true, |ok, repository_dir| {
-            ok & check_repository(&repository_dir, delete)
-        })
+    let mut ok = true;
+    let mut found = 0usize;
+    for entry in WalkDir::new(site_dir).follow_links(true) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                log::error!(site_dir:?, err:err; "failed to walk site directory");
+                ok = false;
+                continue;
+            }
+        };
+        if entry.file_type().is_dir() && entry.file_name().to_str() == Some("dists")
+            && let Some(parent) = entry.path().parent()
+        {
+            found += 1;
+            ok &= check_repository(parent, delete);
+        }
+    }
+    if found == 0 {
+        log::error!(site_dir:?; "no repository found in site");
+        ok = false;
+    }
+    ok
 }
 
 /// check mirror
@@ -78,14 +120,32 @@ where
     match mirror_dir.read_dir() {
         Ok(reader) => {
             let mut ok = true;
+            let mut site_count = 0usize;
             for entry in reader {
-                if let Ok(entry) = entry
-                    && let Ok(file_type) = entry.file_type()
-                {
-                    if file_type.is_dir() {
-                        ok &= check_site(&entry.path(), delete);
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(err) => {
+                        log::error!(mirror_dir:?, err:err; "failed to read mirror entry");
+                        ok = false;
+                        continue;
                     }
+                };
+                let file_type = match entry.file_type() {
+                    Ok(file_type) => file_type,
+                    Err(err) => {
+                        log::error!(path:?=entry.path(), err:err; "failed to read mirror entry type");
+                        ok = false;
+                        continue;
+                    }
+                };
+                if file_type.is_dir() {
+                    site_count += 1;
+                    ok &= check_site(&entry.path(), delete);
                 }
+            }
+            if site_count == 0 {
+                log::error!(mirror_dir:?; "no site directories found");
+                ok = false;
             }
             ok
         }
@@ -175,5 +235,88 @@ mod tests {
         )
         .unwrap();
         assert!(!check_repository(repo.path(), false));
+    }
+
+    #[test]
+    fn test_check_repository_fails_when_dists_is_empty() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("pool")).unwrap();
+        fs::create_dir_all(dir.path().join("dists")).unwrap();
+        assert!(!check_repository(dir.path(), false));
+    }
+
+    #[test]
+    fn test_check_repository_fails_when_distribution_is_symlink() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("pool")).unwrap();
+        fs::create_dir_all(dir.path().join("dists")).unwrap();
+        let external = make_repo("");
+        std::os::unix::fs::symlink(
+            external.path().join("dists").join("stable"),
+            dir.path().join("dists").join("stable"),
+        )
+        .unwrap();
+        assert!(!check_repository(dir.path(), false));
+    }
+
+    #[test]
+    fn test_check_repository_fails_when_release_meta_file_missing() {
+        let repo = make_repo("MD5Sum:\n 00000000000000000000000000000000 3 foo\n");
+        assert!(!check_repository(repo.path(), false));
+    }
+
+    #[test]
+    fn test_check_repository_deletes_unparsable_release_when_delete() {
+        let repo = make_repo("");
+        let release = repo.path().join("dists").join("stable").join("Release");
+        fs::write(&release, [0xff, 0xfe]).unwrap();
+        assert!(!check_repository(repo.path(), true));
+        assert!(!release.exists());
+    }
+
+    #[test]
+    fn test_check_repository_deletes_unparsable_packages_when_delete() {
+        let repo = make_repo("");
+        let dist = repo.path().join("dists").join("stable");
+        let packages_dir = dist.join("main").join("binary-amd64");
+        fs::create_dir_all(&packages_dir).unwrap();
+        let packages = packages_dir.join("Packages");
+        let content = [0xffu8, 0xfe];
+        fs::write(&packages, content).unwrap();
+        let hash = hex::encode(md5::compute(content).0);
+        fs::write(
+            dist.join("Release"),
+            format!("MD5Sum:\n {hash} 2 main/binary-amd64/Packages\n"),
+        )
+        .unwrap();
+        assert!(!check_repository(repo.path(), true));
+        assert!(!packages.exists());
+    }
+
+    #[test]
+    fn test_check_site_fails_when_no_repository_found() {
+        let dir = tempdir().unwrap();
+        assert!(!check_site(dir.path(), false));
+    }
+
+    #[test]
+    fn test_check_site_follows_dists_symlink() {
+        let site = tempdir().unwrap();
+        let repo = site.path().join("ubuntu");
+        fs::create_dir_all(repo.join("pool")).unwrap();
+        let external = make_repo("");
+        std::os::unix::fs::symlink(
+            external.path().join("dists"),
+            repo.join("dists"),
+        )
+        .unwrap();
+        assert!(check_site(site.path(), false));
+    }
+
+    #[test]
+    fn test_check_mirror_fails_when_no_sites() {
+        let base = tempdir().unwrap();
+        fs::create_dir_all(base.path().join("mirror")).unwrap();
+        assert!(!check_mirror(base.path(), false));
     }
 }

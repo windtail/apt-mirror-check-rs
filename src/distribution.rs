@@ -58,14 +58,33 @@ pub fn check_distribution(repository_dir: &Path, dist_dir: &Path, bad_action: &B
 
     // note: relative paths in Release file are relative to distribution directory not repository directory
     let meta_files: Vec<_> = match get_distribution_meta_files(dist_dir) {
-        Ok(meta_attrs) => meta_attrs
-            .into_iter()
-            .map(|attr| attr.into_absolute(dist_dir))
-            .filter(|attr| attr.path.exists())
-            .collect(),
+        Ok(meta_attrs) => {
+            let mut meta_files = Vec::new();
+            for attr in meta_attrs {
+                let attr = attr.into_absolute(dist_dir);
+                if attr.path.exists() {
+                    meta_files.push(attr);
+                } else {
+                    log::error!(path:?=attr.path; "meta file listed in Release is missing");
+                    bad_action.on_error();
+                }
+            }
+            meta_files
+        }
         Err(err) => {
             log::error!(repository_dir:?, err:err; "fail to read Release/InRelease");
-            bad_action.on_error();
+            match err {
+                RepositoryError::MissingRelease(_) => bad_action.on_error(),
+                _ => {
+                    let release_path = dist_dir.join("Release");
+                    let bad_path = if release_path.exists() {
+                        release_path
+                    } else {
+                        dist_dir.join("InRelease")
+                    };
+                    bad_action.on_bad_file(&bad_path);
+                }
+            }
             return;
         }
     };
@@ -143,7 +162,7 @@ pub fn check_distribution(repository_dir: &Path, dist_dir: &Path, bad_action: &B
                 Ok(attrs) => Some(attrs),
                 Err(err) => {
                     log::error!(path:?, err:err; "fail to parse Packages file");
-                    bad_action.on_error();
+                    bad_action.on_bad_file(&path);
                     None
                 }
             };
