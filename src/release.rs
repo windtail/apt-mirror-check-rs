@@ -60,12 +60,12 @@ fn parse_release_line_stream(
 
             continue;
         }
-        
+
         let line = origin_line.trim();
         if line.is_empty() {
             continue;
         }
-        
+
         if let Some(section) = current_section.as_ref() {
             let mut parts = split_re.splitn(line, 3);
 
@@ -81,7 +81,7 @@ fn parse_release_line_stream(
 
             let path = parts
                 .next()
-                .map(|s| RelativePathBuf::from(s))
+                .map(RelativePathBuf::from)
                 .ok_or_else(|| ReleaseError::Format(line.to_string()))?;
 
             let attr = files
@@ -172,7 +172,7 @@ impl<R: BufRead> Iterator for SignedMessageLines<R> {
             return None;
         }
 
-        while let Some(line_res) = self.lines.next() {
+        for line_res in self.lines.by_ref() {
             match line_res {
                 Ok(line) => match self.state {
                     SignedMessageParserState::ExpectStart => {

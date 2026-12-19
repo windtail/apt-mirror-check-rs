@@ -44,7 +44,7 @@ impl FileAttr {
 
         copy_with_buf(&mut file, &mut hasher, HASH_BUF_SIZE)?;
 
-        Ok(hex::encode(hasher.finalize().to_vec()))
+        Ok(hex::encode(*hasher.finalize()))
     }
 
     fn calc_sha256sum(&self) -> io::Result<String> {
@@ -54,7 +54,7 @@ impl FileAttr {
 
         copy_with_buf(&mut file, &mut hasher, HASH_BUF_SIZE)?;
 
-        Ok(hex::encode(hasher.finalize().to_vec()))
+        Ok(hex::encode(hasher.finalize()))
     }
 
     fn calc_sha512sum(&self) -> io::Result<String> {
@@ -64,7 +64,7 @@ impl FileAttr {
 
         copy_with_buf(&mut file, &mut hasher, HASH_BUF_SIZE)?;
 
-        Ok(hex::encode(hasher.finalize().to_vec()))
+        Ok(hex::encode(hasher.finalize()))
     }
 
     fn check_hash<F>(&self, name: &str, expected: &str, hash_fn: F) -> bool
@@ -94,15 +94,13 @@ impl FileAttr {
             return true; // will be downloaded by apt-mirror
         }
 
-        if let Some(size) = self.size {
-            if let Ok(metadata) = self.path.metadata() {
-                if metadata.is_file() {
-                    if metadata.len() != size as u64 {
-                        log::error!(path:?=self.path, expected=size, actual=metadata.len(); "file size mismatch");
-                        return false;
-                    }
-                }
-            }
+        if let Some(size) = self.size
+            && let Ok(metadata) = self.path.metadata()
+            && metadata.is_file()
+            && metadata.len() != size as u64
+        {
+            log::error!(path:?=self.path, expected=size, actual=metadata.len(); "file size mismatch");
+            return false;
         }
 
         if let Some(md5sum) = &self.md5sum {

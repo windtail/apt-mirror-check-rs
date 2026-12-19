@@ -8,16 +8,16 @@ struct KvsVisitor<'a> {
 impl<'a, 'kvs> VisitSource<'kvs> for KvsVisitor<'a> {
     fn visit_pair(&mut self, k: Key<'kvs>, v: Value<'kvs>) -> Result<(), log::kv::Error> {
         use std::io::Write;
-        write!(self.buf, " {}={}", k, v).map_err(|e| log::kv::Error::from(e))
+        write!(self.buf, " {}={}", k, v).map_err(log::kv::Error::from)
     }
 }
 
 pub fn init(verbose: u8) {
     env_logger::builder()
         .filter_level(level_filter(verbose))
-        .format_key_values(|mut buf, rec| {
-            let mut visitor = KvsVisitor { buf: &mut buf };
-            rec.visit(&mut visitor).map_err(|err| io::Error::other(err))
+        .format_key_values(|buf, rec| {
+            let mut visitor = KvsVisitor { buf };
+            rec.visit(&mut visitor).map_err(io::Error::other)
         })
         .format_timestamp(None)
         .init();

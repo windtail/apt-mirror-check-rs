@@ -1,5 +1,5 @@
 use crate::bad_action::BadAction;
-use crate::distribution::{check_distribution};
+use crate::distribution::check_distribution;
 use regex::Regex;
 use std::env::current_dir;
 use std::fs::File;
@@ -88,7 +88,8 @@ fn check_site(site_dir: &Path, delete: bool) -> bool {
                 continue;
             }
         };
-        if entry.file_type().is_dir() && entry.file_name().to_str() == Some("dists")
+        if entry.file_type().is_dir()
+            && entry.file_name().to_str() == Some("dists")
             && let Some(parent) = entry.path().parent()
         {
             found += 1;
@@ -161,11 +162,9 @@ fn find_base_dir_in_apt_mirror_config() -> Option<PathBuf> {
 
         let reader = BufReader::new(file);
 
-        for line_result in reader.lines() {
-            if let Ok(line) = line_result {
-                if let Some(m) = re.captures(&line) {
-                    return Some(PathBuf::from(m.get(1).unwrap().as_str()));
-                }
+        for line in reader.lines().map_while(Result::ok) {
+            if let Some(m) = re.captures(&line) {
+                return Some(PathBuf::from(m.get(1).unwrap().as_str()));
             }
         }
     }
@@ -237,11 +236,7 @@ mod tests {
     #[test]
     fn test_check_repository_fails_when_file_hash_mismatch() {
         let repo = make_repo(" 00000000000000000000000000000000 3 foo\n");
-        fs::write(
-            repo.path().join("dists").join("stable").join("foo"),
-            "abc",
-        )
-        .unwrap();
+        fs::write(repo.path().join("dists").join("stable").join("foo"), "abc").unwrap();
         assert!(!check_repository(repo.path(), false));
     }
 
@@ -330,11 +325,7 @@ mod tests {
         let repo = site.path().join("ubuntu");
         fs::create_dir_all(repo.join("pool")).unwrap();
         let external = make_repo("");
-        std::os::unix::fs::symlink(
-            external.path().join("dists"),
-            repo.join("dists"),
-        )
-        .unwrap();
+        std::os::unix::fs::symlink(external.path().join("dists"), repo.join("dists")).unwrap();
         assert!(check_site(site.path(), false));
     }
 

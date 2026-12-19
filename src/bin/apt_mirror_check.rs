@@ -34,7 +34,7 @@ struct Args {
 
 fn main() {
     let args = Args::parse();
-    
+
     log_config::init(args.verbose);
 
     rayon::ThreadPoolBuilder::new()
@@ -44,7 +44,7 @@ fn main() {
         )
         .build_global()
         .unwrap();
-    
+
     let ok = check_mirror_guessed(args.base_dir, args.delete);
     if !ok {
         std::process::exit(1);

@@ -102,18 +102,18 @@ pub fn parse_packages_file(path: &Path) -> Result<Vec<RelativeFileAttr>, Package
         None => parse_packages_file_none(path),
         Some("gz") => parse_packages_file_gz(path),
         Some("xz") => parse_packages_file_xz(path),
-        _ => panic!("unsupported extension: {:?}", path) // impossible
+        _ => panic!("unsupported extension: {:?}", path), // impossible
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use flate2::write::GzEncoder;
     use flate2::Compression;
-    use xz2::write::XzEncoder;
+    use flate2::write::GzEncoder;
+    use std::io::Write;
     use tempfile::NamedTempFile;
+    use xz2::write::XzEncoder;
 
     #[test]
     fn test_parse_packages_file() {

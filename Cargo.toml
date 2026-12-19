@@ -18,12 +18,14 @@ regex = "1.11.3"
 relative-path = "2.0.1"
 sha2 = "0.10.9"
 thiserror = "2.0.16"
-tempfile = "3.16.0"
 xz2 = "0.1.7"
 walkdir = "2.5.0"
 log = { version = "0.4.28", features = ["kv", "kv_std"]}
 env_logger = { version = "0.11.8", features = ["kv"] }
 indicatif = "0.18.0"
+
+[dev-dependencies]
+tempfile = "3.16.0"
 
 [[bin]]
 name = "apt-mirror-check"
