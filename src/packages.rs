@@ -18,6 +18,7 @@ fn parse_packages_file_lines(
 ) -> Result<Vec<RelativeFileAttr>, PackageError> {
     let mut files = Vec::new();
     let mut current_package = RelativeFileAttrBuilder::default();
+    let mut has_fields = false;
 
     for line in lines {
         let line = line?;
@@ -26,8 +27,11 @@ fn parse_packages_file_lines(
         }
 
         if line.is_empty() {
-            files.push(current_package.build().unwrap());
-            current_package = RelativeFileAttrBuilder::default();
+            if has_fields {
+                files.push(current_package.build().unwrap());
+                current_package = RelativeFileAttrBuilder::default();
+                has_fields = false;
+            }
             continue;
         }
 
@@ -37,25 +41,34 @@ fn parse_packages_file_lines(
             match key {
                 "Filename" => {
                     current_package.path(RelativePathBuf::from(value));
+                    has_fields = true;
                 }
                 "Size" => {
                     let size = value
                         .parse::<usize>()
                         .map_err(|_| PackageError::Size(line))?;
                     current_package.size(size);
+                    has_fields = true;
                 }
                 "MD5sum" => {
                     current_package.md5sum(value.to_string());
+                    has_fields = true;
                 }
                 "SHA256" => {
                     current_package.sha256sum(value.to_string());
+                    has_fields = true;
                 }
                 "SHA512" => {
                     current_package.sha512sum(value.to_string());
+                    has_fields = true;
                 }
                 _ => {}
             }
         }
+    }
+
+    if has_fields {
+        files.push(current_package.build().unwrap());
     }
 
     Ok(files)
@@ -173,6 +186,25 @@ SHA256: 53745ae74d05bccf6783400fa98f3932b21729ab9d2e86151aa2c331c3455178
         let result = parse_packages_file_none(test_file.path()).unwrap();
 
         assert_eq!(result.len(), 0);
+    }
+
+    #[test]
+    fn test_parse_packages_file_without_trailing_blank_line() {
+        let packages_content = r#"Package: 0ad
+Version: 0.0.26-3
+Architecture: amd64
+Filename: pool/main/0/0ad/0ad_0.0.26-3_amd64.deb
+Size: 7891488
+MD5sum: 4d471183a39a3a11d00cd35bf9f6803d"#;
+
+        let mut test_file = NamedTempFile::new().unwrap();
+        test_file.write_all(packages_content.as_bytes()).unwrap();
+        test_file.flush().unwrap();
+
+        let result = parse_packages_file_none(test_file.path()).unwrap();
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].path, "pool/main/0/0ad/0ad_0.0.26-3_amd64.deb");
     }
 
     #[test]

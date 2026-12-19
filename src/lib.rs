@@ -21,8 +21,7 @@ pub fn check_repository(repository_dir: &Path, delete: bool) -> bool {
     let bad_action = BadAction::new(delete);
 
     let dists_dir = repository_dir.join("dists");
-    let pool_dir = repository_dir.join("pool");
-    if dists_dir.is_dir() && pool_dir.is_dir() {
+    if dists_dir.is_dir() {
         // normal repo
         let mut checked = 0usize;
         match dists_dir.read_dir() {
@@ -199,14 +198,14 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
-    fn make_repo(release_content: &str) -> tempfile::TempDir {
+    fn make_repo(release_entries: &str) -> tempfile::TempDir {
         let dir = tempdir().unwrap();
         fs::create_dir_all(dir.path().join("pool")).unwrap();
         let dist = dir.path().join("dists").join("stable");
         fs::create_dir_all(&dist).unwrap();
         fs::write(
             dist.join("Release"),
-            format!("Origin: Test\n{release_content}"),
+            format!("Origin: Test\nMD5Sum:\n{release_entries}"),
         )
         .unwrap();
         dir
@@ -219,6 +218,15 @@ mod tests {
     }
 
     #[test]
+    fn test_check_repository_passes_without_pool_dir() {
+        let dir = tempdir().unwrap();
+        let dist = dir.path().join("dists").join("stable");
+        fs::create_dir_all(&dist).unwrap();
+        fs::write(dist.join("Release"), "Origin: Test\nMD5Sum:\n").unwrap();
+        assert!(check_repository(dir.path(), false));
+    }
+
+    #[test]
     fn test_check_repository_fails_when_release_missing() {
         let dir = tempdir().unwrap();
         fs::create_dir_all(dir.path().join("pool")).unwrap();
@@ -228,7 +236,7 @@ mod tests {
 
     #[test]
     fn test_check_repository_fails_when_file_hash_mismatch() {
-        let repo = make_repo("MD5Sum:\n 00000000000000000000000000000000 3 foo\n");
+        let repo = make_repo(" 00000000000000000000000000000000 3 foo\n");
         fs::write(
             repo.path().join("dists").join("stable").join("foo"),
             "abc",
@@ -243,6 +251,23 @@ mod tests {
         fs::create_dir_all(dir.path().join("pool")).unwrap();
         fs::create_dir_all(dir.path().join("dists")).unwrap();
         assert!(!check_repository(dir.path(), false));
+    }
+
+    #[test]
+    fn test_check_repository_fails_when_packages_bz2_unsupported() {
+        let repo = make_repo("");
+        let dist = repo.path().join("dists").join("stable");
+        let packages_dir = dist.join("main").join("binary-amd64");
+        fs::create_dir_all(&packages_dir).unwrap();
+        let packages = packages_dir.join("Packages.bz2");
+        fs::write(&packages, b"data").unwrap();
+        let hash = hex::encode(md5::compute(b"data").0);
+        fs::write(
+            dist.join("Release"),
+            format!("MD5Sum:\n {hash} 4 main/binary-amd64/Packages.bz2\n"),
+        )
+        .unwrap();
+        assert!(!check_repository(repo.path(), false));
     }
 
     #[test]
@@ -261,7 +286,7 @@ mod tests {
 
     #[test]
     fn test_check_repository_fails_when_release_meta_file_missing() {
-        let repo = make_repo("MD5Sum:\n 00000000000000000000000000000000 3 foo\n");
+        let repo = make_repo(" 00000000000000000000000000000000 3 foo\n");
         assert!(!check_repository(repo.path(), false));
     }
 

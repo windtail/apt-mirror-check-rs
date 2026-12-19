@@ -33,21 +33,31 @@ fn parse_release_line_stream(
 
     let mut files = HashMap::new();
     let mut current_section = None;
+    let mut saw_checksum_section = false;
 
     for line_result in stream {
         let origin_line = line_result?;
         if !origin_line.starts_with(' ') {
             current_section = if let Some(m) = algorithm_re.captures(&origin_line) {
                 match m.get(1).unwrap().as_str() {
-                    "MD5Sum" => Some(Section::Md5),
-                    "SHA256" => Some(Section::Sha256),
-                    "SHA512" => Some(Section::Sha512),
+                    "MD5Sum" => {
+                        saw_checksum_section = true;
+                        Some(Section::Md5)
+                    }
+                    "SHA256" => {
+                        saw_checksum_section = true;
+                        Some(Section::Sha256)
+                    }
+                    "SHA512" => {
+                        saw_checksum_section = true;
+                        Some(Section::Sha512)
+                    }
                     _ => None, // ignore unsupported algorithm and the total section
                 }
             } else {
                 None // ignore unused fields
             };
-            
+
             continue;
         }
         
@@ -96,6 +106,12 @@ fn parse_release_line_stream(
                 }
             }
         }
+    }
+
+    if !saw_checksum_section {
+        return Err(ReleaseError::Format(
+            "no checksum section found".to_string(),
+        ));
     }
 
     Ok(files.into_values().collect())
@@ -190,7 +206,15 @@ impl<R: BufRead> Iterator for SignedMessageLines<R> {
             }
         }
 
-        None
+        if matches!(self.state, SignedMessageParserState::Finished) {
+            None
+        } else {
+            self.state = SignedMessageParserState::Finished;
+            Some(Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid or truncated InRelease file",
+            )))
+        }
     }
 }
 
@@ -382,6 +406,15 @@ hNmCeDqJgGNMgkwYcwjwqpgBAPvdB2qYLunIpWcGu6VEQFOkC3A9iHsp+WFAXkMP
     }
 
     #[test]
+    fn test_parse_release_file_garbage() {
+        let mut test_file = NamedTempFile::new().unwrap();
+        test_file.write_all(b"502 Bad Gateway").unwrap();
+        test_file.flush().unwrap();
+
+        assert!(parse_release_file(test_file.path()).is_err());
+    }
+
+    #[test]
     fn test_parse_inrelease_file_no_signature() {
         let inrelease_content = r#"-----BEGIN PGP SIGNED MESSAGE-----
 Hash: SHA256
@@ -402,9 +435,9 @@ SHA256:
         test_file.write_all(inrelease_content.as_bytes()).unwrap();
         test_file.flush().unwrap();
 
-        let result = parse_inrelease_file(test_file.path()).unwrap();
+        let result = parse_inrelease_file(test_file.path());
 
-        assert_eq!(result.len(), 2);
+        assert!(result.is_err());
     }
 
     #[test]
@@ -415,8 +448,8 @@ SHA256:
         test_file.write_all(inrelease_content.as_bytes()).unwrap();
         test_file.flush().unwrap();
 
-        let result = parse_inrelease_file(test_file.path()).unwrap();
+        let result = parse_inrelease_file(test_file.path());
 
-        assert_eq!(result.len(), 0);
+        assert!(result.is_err());
     }
 }

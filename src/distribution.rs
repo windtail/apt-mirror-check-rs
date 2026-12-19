@@ -133,10 +133,8 @@ pub fn check_distribution(repository_dir: &Path, dist_dir: &Path, bad_action: &B
                             packages.entry(key).or_default().xz = Some(attr.path);
                         }
                         _ => {
-                            println!(
-                                "[BUG] unknown Packages file extension: {}",
-                                attr.path.display()
-                            );
+                            log::error!(path:?=attr.path; "unknown Packages file extension");
+                            bad_action.on_error();
                         }
                     },
                 }
