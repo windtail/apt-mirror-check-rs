@@ -43,5 +43,8 @@ fn main() {
 
     let repo_dir = args.repo_dir.unwrap_or_else(|| current_dir().unwrap());
 
-    check_repository(&repo_dir, args.delete);
+    let ok = check_repository(&repo_dir, args.delete);
+    if !ok {
+        std::process::exit(1);
+    }
 }

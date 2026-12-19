@@ -65,6 +65,7 @@ pub fn check_distribution(repository_dir: &Path, dist_dir: &Path, bad_action: &B
             .collect(),
         Err(err) => {
             log::error!(repository_dir:?, err:err; "fail to read Release/InRelease");
+            bad_action.on_error();
             return;
         }
     };
@@ -138,7 +139,14 @@ pub fn check_distribution(repository_dir: &Path, dist_dir: &Path, bad_action: &B
         .enumerate()
         .filter_map(|(pos, packages)| packages.into_preferred().map(|path| (pos, path)))
         .filter_map(|(pos, path)| {
-            let attrs = packages::parse_packages_file(&path).ok();
+            let attrs = match packages::parse_packages_file(&path) {
+                Ok(attrs) => Some(attrs),
+                Err(err) => {
+                    log::error!(path:?, err:err; "fail to parse Packages file");
+                    bad_action.on_error();
+                    None
+                }
+            };
             pb_parse.set_position(pos as u64);
             attrs
         })

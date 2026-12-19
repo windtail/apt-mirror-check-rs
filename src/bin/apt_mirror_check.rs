@@ -45,5 +45,8 @@ fn main() {
         .build_global()
         .unwrap();
     
-    check_mirror_guessed(args.base_dir, args.delete);
+    let ok = check_mirror_guessed(args.base_dir, args.delete);
+    if !ok {
+        std::process::exit(1);
+    }
 }

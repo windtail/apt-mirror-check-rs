@@ -15,7 +15,7 @@ mod release;
 
 pub mod log_config;
 
-pub fn check_repository(repository_dir: &Path, delete: bool) {
+pub fn check_repository(repository_dir: &Path, delete: bool) -> bool {
     log::info!(repository_dir:?, delete; "start checking repository");
 
     let bad_action = BadAction::new(delete);
@@ -39,9 +39,11 @@ pub fn check_repository(repository_dir: &Path, delete: bool) {
         // flat repo, layout files like a distribution
         check_distribution(repository_dir, repository_dir, &bad_action);
     }
+
+    !bad_action.has_errors()
 }
 
-fn check_site(site_dir: &Path, delete: bool) {
+fn check_site(site_dir: &Path, delete: bool) -> bool {
     log::info!(site_dir:?, delete; "start checking site");
 
     // subdirectories of site may not be a repository
@@ -54,9 +56,9 @@ fn check_site(site_dir: &Path, delete: bool) {
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.file_type().is_dir() && entry.file_name().to_str() == Some("dists"))
         .filter_map(|entry| entry.path().parent().map(|p| p.to_path_buf()))
-        .for_each(|repository_dir| {
-        check_repository(&repository_dir, delete);
-    });
+        .fold(true, |ok, repository_dir| {
+            ok & check_repository(&repository_dir, delete)
+        })
 }
 
 /// check mirror
@@ -64,7 +66,7 @@ fn check_site(site_dir: &Path, delete: bool) {
 /// # Arguments
 ///
 /// * `base_dir`: base directory of apt-mirror where mirror/skel/var lives
-pub fn check_mirror<P>(base_dir: P, delete: bool)
+pub fn check_mirror<P>(base_dir: P, delete: bool) -> bool
 where
     P: AsRef<Path>,
 {
@@ -75,18 +77,21 @@ where
 
     match mirror_dir.read_dir() {
         Ok(reader) => {
+            let mut ok = true;
             for entry in reader {
                 if let Ok(entry) = entry
                     && let Ok(file_type) = entry.file_type()
                 {
                     if file_type.is_dir() {
-                        check_site(&entry.path(), delete);
+                        ok &= check_site(&entry.path(), delete);
                     }
                 }
             }
+            ok
         }
         Err(e) => {
             log::error!(mirror_dir:?, e:err; "mirror directory error, maybe wrong base_dir specified");
+            false
         }
     }
 }
@@ -124,6 +129,51 @@ fn guess_base_dir(base_dir: Option<PathBuf>) -> PathBuf {
     }
 }
 
-pub fn check_mirror_guessed(base_dir: Option<PathBuf>, delete: bool) {
-    check_mirror(guess_base_dir(base_dir), delete);
+pub fn check_mirror_guessed(base_dir: Option<PathBuf>, delete: bool) -> bool {
+    check_mirror(guess_base_dir(base_dir), delete)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    fn make_repo(release_content: &str) -> tempfile::TempDir {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("pool")).unwrap();
+        let dist = dir.path().join("dists").join("stable");
+        fs::create_dir_all(&dist).unwrap();
+        fs::write(
+            dist.join("Release"),
+            format!("Origin: Test\n{release_content}"),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_check_repository_passes_for_valid_repo() {
+        let repo = make_repo("");
+        assert!(check_repository(repo.path(), false));
+    }
+
+    #[test]
+    fn test_check_repository_fails_when_release_missing() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("pool")).unwrap();
+        fs::create_dir_all(dir.path().join("dists").join("stable")).unwrap();
+        assert!(!check_repository(dir.path(), false));
+    }
+
+    #[test]
+    fn test_check_repository_fails_when_file_hash_mismatch() {
+        let repo = make_repo("MD5Sum:\n 00000000000000000000000000000000 3 foo\n");
+        fs::write(
+            repo.path().join("dists").join("stable").join("foo"),
+            "abc",
+        )
+        .unwrap();
+        assert!(!check_repository(repo.path(), false));
+    }
 }
